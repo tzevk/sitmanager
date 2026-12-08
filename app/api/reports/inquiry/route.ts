@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'From Date and To Date are required' }, { status: 400 });
     }
 
-    const cacheKey = `report:inquiry:data:${dateFrom}:${dateTo}:${dateField}:${courseId}:${batchType}:${batchId}:${inquiryType}:${inquiryFrom}`;
+    const cacheKey = `report:inquiry:data:v3:${dateFrom}:${dateTo}:${dateField}:${courseId}:${batchType}:${batchId}:${inquiryType}:${inquiryFrom}`;
     const cachedData = await cache.get<any>(cacheKey);
     if (cachedData) {
       logReportCacheTiming('inquiry.report', startedAt, 'HIT', { dateFrom, dateTo, dateField, courseId, batchType, batchId, inquiryType, inquiryFrom });
@@ -98,13 +98,27 @@ export async function GET(req: NextRequest) {
     }
 
     if (batchType) {
-      // batchType is a Category name string from batch_mst
-      conditions.push('b.Category = ?');
-      params.push(batchType);
+      // batchType is a mst_batchcategory name (e.g. "Online"). The mode the student
+      // asked for lives on the inquiry itself (Batch_Category_id) — stored either as
+      // the category name ("Online", "Weekend Batches") or as its numeric id ("6").
+      // The linked batch's category is only a
+      // fallback for inquiries with no category of their own.
+      const [catRows] = await pool.query(
+        'SELECT id FROM mst_batchcategory WHERE LOWER(TRIM(BatchCategory)) = LOWER(TRIM(?)) LIMIT 1',
+        [batchType]
+      ) as any;
+      const catId = (catRows as any[])[0]?.id != null ? String((catRows as any[])[0].id) : '__none__';
+      conditions.push(
+        `(LOWER(TRIM(si.Batch_Category_id)) LIKE CONCAT(LOWER(TRIM(?)), '%')
+          OR TRIM(si.Batch_Category_id) = ?
+          OR ((si.Batch_Category_id IS NULL OR TRIM(si.Batch_Category_id) = '')
+              AND LOWER(TRIM(COALESCE(bc.Category, bi.Category))) LIKE CONCAT(LOWER(TRIM(?)), '%')))`
+      );
+      params.push(batchType, catId, batchType);
     }
 
     if (batchId) {
-      conditions.push('si.Batch_Code = ?');
+      conditions.push('COALESCE(bc.Batch_Id, bi.Batch_Id) = ?');
       params.push(parseInt(batchId));
     }
 
@@ -123,7 +137,12 @@ export async function GET(req: NextRequest) {
     const baseSql = `
       FROM ${inquiryTable} si
       LEFT JOIN course_mst c ON si.Course_Id = c.Course_Id
-      LEFT JOIN batch_mst b ON si.Batch_Code = b.Batch_Id
+      -- Student_Inquiry.Batch_Code mostly holds the batch CODE (e.g. "01169"); a few
+      -- older rows hold the Batch_Id. Match by code first, then fall back to id.
+      -- Deleted batches can share a code with a live one, so match live batches only
+      -- (otherwise rows are duplicated).
+      LEFT JOIN batch_mst bc ON bc.Batch_code_Norm = si.Batch_Code_Norm AND (bc.IsDelete = 0 OR bc.IsDelete IS NULL)
+      LEFT JOIN batch_mst bi ON bc.Batch_Id IS NULL AND bi.Batch_Id = si.Batch_Code
       ${whereClause}
     `;
 
@@ -163,8 +182,8 @@ export async function GET(req: NextRequest) {
          si.Percentage,
          si.Discussion,
          c.Course_Name,
-         b.Batch_code,
-         b.Category AS Batch_Category
+         COALESCE(bc.Batch_code, bi.Batch_code) AS Batch_code,
+         COALESCE(bc.Category, bi.Category) AS Batch_Category
        ${baseSql}
        ORDER BY ${filterDateAsDate} DESC, si.Inquiry_Id DESC
        LIMIT 5000`,

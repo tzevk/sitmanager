@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { getPool } from '@/lib/db';
 import { requirePermission } from '@/lib/api-auth';
-import { ensureNsdcColumns } from '@/lib/student-nsdc';
+import { ensureNsdcColumns, loadNsdcExtras } from '@/lib/student-nsdc';
 
 const SEARCH_FIELDS: Record<string, string> = {
   studentId: 'sm.Student_Id',
@@ -119,7 +119,8 @@ export async function POST(req: NextRequest) {
          sm.Student_Id, sm.Student_Name, sm.Father_Name, sm.Mother_Name, sm.Sex, sm.DOB,
          sm.Aadhar_Number, sm.Social_Category, sm.Present_Mobile, sm.Email,
          sm.Present_Address, sm.Present_City, sm.Present_State, sm.Present_Pin,
-         sm.Qualification, sm.Batch_Code, sm.Status_id, c.Course_Name
+         sm.Qualification, sm.Discipline, sm.Percentage, sm.Occupation, sm.Company, sm.Designation,
+         sm.Batch_Code, sm.Status_id, c.Course_Name
        FROM student_master sm
        -- Admitted students only, one row each (same rule as the student list).
        -- Without this, enquiry-stage rows for the same person were exported too,
@@ -143,15 +144,19 @@ export async function POST(req: NextRequest) {
     const headers = [
       'Student Id', 'Candidate Name', "Father's Name", "Mother's Name", 'Gender', 'DOB',
       'Aadhar Number', 'Category', 'Mobile', 'Email', 'Address', 'City', 'State', 'Pincode',
-      'Qualification', 'Course', 'Batch Code',
+      'Qualification', 'Education Details', 'Employment Status', 'Employment Details', 'Course', 'Batch Code',
     ];
+    const candidates = dedupeCandidates(rows);
+    const extras = await loadNsdcExtras(pool, candidates);
     const csvLines = [headers.map(csvCell).join(',')];
-    for (const r of dedupeCandidates(rows)) {
+    for (const r of candidates) {
+      const x = extras.get(Number(r.Student_Id));
       csvLines.push([
-        r.Student_Id, r.Student_Name, r.Father_Name, r.Mother_Name, r.Sex, r.DOB,
-        r.Aadhar_Number, r.Social_Category, r.Present_Mobile, r.Email,
+        r.Student_Id, r.Student_Name, x?.fatherName ?? r.Father_Name, x?.motherName ?? r.Mother_Name, r.Sex, r.DOB,
+        x?.aadhar ?? r.Aadhar_Number, r.Social_Category, r.Present_Mobile, r.Email,
         r.Present_Address, r.Present_City, r.Present_State, r.Present_Pin,
-        r.Qualification, r.Course_Name, r.Batch_Code,
+        r.Qualification, x?.education ?? '', x?.employmentStatus ?? '', x?.employmentDetails ?? '',
+        r.Course_Name, r.Batch_Code,
       ].map(csvCell).join(','));
     }
 

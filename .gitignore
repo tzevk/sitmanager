@@ -46,3 +46,6 @@ next-env.d.ts
 # Digest
 digest.txt
 repomix-output.xml
+
+# Exported reports (contain student contact details)
+app/reports/*.xlsx
