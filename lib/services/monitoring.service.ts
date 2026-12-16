@@ -124,6 +124,10 @@ async function loadFirstDiscussions(
     `SELECT CAST(Inquiry_id AS UNSIGNED) AS inquiryId, MIN(id) AS minId
      FROM awt_inquirydiscussion
      WHERE (deleted = 0 OR deleted IS NULL) AND CAST(Inquiry_id AS UNSIGNED) IN (${placeholders})
+       -- The website sync stamps an automatic "Imported from Suvidya enquiry_form #…"
+       -- note on every new web enquiry. It is not a call, so it must not make the
+       -- counsellor's first real call count as a follow-up (ticket 102).
+       AND NOT (created_by = 1 AND discussion LIKE 'Imported from %')
      GROUP BY CAST(Inquiry_id AS UNSIGNED)`,
     inquiryIds
   );
@@ -245,6 +249,7 @@ export async function getEmployeeWeeklyMonitoring(
      FROM awt_inquirydiscussion
      WHERE (deleted = 0 OR deleted IS NULL)
        AND created_by = ?
+       AND NOT (created_by = 1 AND discussion LIKE 'Imported from %')
        AND DATE(created_date) BETWEEN ? AND ?`,
     [adminUserId, weekStart, weekEnd]
   );

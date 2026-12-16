@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'From Date and To Date are required' }, { status: 400 });
     }
 
-    const cacheKey = `report:inquiry:data:v3:${dateFrom}:${dateTo}:${dateField}:${courseId}:${batchType}:${batchId}:${inquiryType}:${inquiryFrom}`;
+    const cacheKey = `report:inquiry:data:v4:${dateFrom}:${dateTo}:${dateField}:${courseId}:${batchType}:${batchId}:${inquiryType}:${inquiryFrom}`;
     const cachedData = await cache.get<any>(cacheKey);
     if (cachedData) {
       logReportCacheTiming('inquiry.report', startedAt, 'HIT', { dateFrom, dateTo, dateField, courseId, batchType, batchId, inquiryType, inquiryFrom });
@@ -143,6 +143,10 @@ export async function GET(req: NextRequest) {
       -- (otherwise rows are duplicated).
       LEFT JOIN batch_mst bc ON bc.Batch_code_Norm = si.Batch_Code_Norm AND (bc.IsDelete = 0 OR bc.IsDelete IS NULL)
       LEFT JOIN batch_mst bi ON bc.Batch_Id IS NULL AND bi.Batch_Id = si.Batch_Code
+      -- The enquiry's own chosen category (stored as an id like "6" or a name like
+      -- "Online"); shown in preference to the linked batch's category (ticket 105).
+      LEFT JOIN mst_batchcategory mbc
+        ON mbc.id = CASE WHEN TRIM(si.Batch_Category_id) REGEXP '^[0-9]+$' THEN TRIM(si.Batch_Category_id) END
       ${whereClause}
     `;
 
@@ -183,7 +187,11 @@ export async function GET(req: NextRequest) {
          si.Discussion,
          c.Course_Name,
          COALESCE(bc.Batch_code, bi.Batch_code) AS Batch_code,
-         COALESCE(bc.Category, bi.Category) AS Batch_Category
+         COALESCE(
+           NULLIF(TRIM(mbc.BatchCategory), ''),
+           CASE WHEN TRIM(si.Batch_Category_id) REGEXP '^[0-9]+$' THEN NULL ELSE NULLIF(TRIM(si.Batch_Category_id), '') END,
+           bc.Category, bi.Category
+         ) AS Batch_Category
        ${baseSql}
        ORDER BY ${filterDateAsDate} DESC, si.Inquiry_Id DESC
        LIMIT 5000`,

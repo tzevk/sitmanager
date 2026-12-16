@@ -41,10 +41,13 @@ function employeeName(e: AdminUserOption): string {
  *   weekly progress, via the admin /api/monitoring/weekly endpoint.
  * - Everyone else: defaults to their own editable report and can switch to an authorized
  *   teammate's read-only report when the team endpoint offers one.
+ * - selfOnly: just the signed-in user's own editable daily report — used on the
+ *   department dashboards where the team-wide monitoring view is not shown.
  */
-export default function MonitoringWidget() {
+export default function MonitoringWidget({ selfOnly = false }: { selfOnly?: boolean } = {}) {
   const employeeSelectId = useId();
-  const { session, isSuperAdmin, loading: sessionLoading } = usePermissions();
+  const { session, isSuperAdmin: isSuperAdminRaw, loading: sessionLoading } = usePermissions();
+  const isSuperAdmin = isSuperAdminRaw && !selfOnly;
   const selfId = session?.userId ?? null;
   const [optionsState, setOptionsState] = useState<{
     key: string;
@@ -81,7 +84,7 @@ export default function MonitoringWidget() {
   const reportKey = `${reportMode}:${selfId ?? 'none'}:${selectedEmployeeId ?? 'none'}:${weekStart}`;
 
   useEffect(() => {
-    if (sessionLoading || selfId === null) return;
+    if (sessionLoading || selfId === null || selfOnly) return;
 
     const controller = new AbortController();
     let active = true;
@@ -111,7 +114,7 @@ export default function MonitoringWidget() {
       active = false;
       controller.abort();
     };
-  }, [isSuperAdmin, optionsKey, selfId, sessionLoading]);
+  }, [isSuperAdmin, optionsKey, selfId, selfOnly, sessionLoading]);
 
   useEffect(() => {
     if (sessionLoading || selfId === null) return;

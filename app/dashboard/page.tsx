@@ -408,6 +408,11 @@ export default function DashboardPage() {
   const monitoringWidget = (
     <CollapsibleWidget id="monitoring" title="Employee Monitoring"><MonitoringWidget /></CollapsibleWidget>
   );
+  // Every other department sees only the signed-in user's own daily work report
+  // (tickets 95/96) — the team-wide view above stays CBD/Administration only.
+  const myDailyReportWidget = (
+    <CollapsibleWidget id="my-daily-report" title="My Daily Report"><MonitoringWidget selfOnly /></CollapsibleWidget>
+  );
   const salesTrackerWidget = (
     <CollapsibleWidget id="sales-tracker" title="Sales Tracker"><SalesTrackerWidget /></CollapsibleWidget>
   );
@@ -573,6 +578,7 @@ export default function DashboardPage() {
       <div className="space-y-4">
         {profileHeader}
         {changelogWidget}
+        {myDailyReportWidget}
         <FinanceFullDashboard />
       </div>
     );
@@ -583,6 +589,7 @@ export default function DashboardPage() {
       <div className="space-y-4">
         {profileHeader}
         {changelogWidget}
+        {myDailyReportWidget}
         <TrainingDevelopmentDashboard data={data} loading={loading} />
       </div>
     );
@@ -614,6 +621,7 @@ export default function DashboardPage() {
       <div className="space-y-4">
         {profileHeader}
         {changelogWidget}
+        {myDailyReportWidget}
         <PlacementDepartmentDashboard data={data} loading={loading} />
         {followupPopup}
       </div>
@@ -624,6 +632,7 @@ export default function DashboardPage() {
     <div className="relative space-y-6 pb-8">
       {profileHeader}
       {changelogWidget}
+      {myDailyReportWidget}
       {/* ── Quick Stats Row ── */}
       {widgetConfig.quickStats && (loading ? (
         <QuickStatsSkeleton />

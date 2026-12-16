@@ -48,13 +48,15 @@ const join = (parts: unknown[], sep = ', ') => parts.map(clean).filter(Boolean).
  * student_master.Occupation holds free text from several forms over the years
  * ("Employee", "students", "self_employee", "Select", the string "NULL"...).
  * Legacy rows also hold bare codes 1/2/3 whose meaning is not recorded anywhere
- * (they never have a company/designation) — shown as-is rather than guessed.
+ * (they never have a company/designation) — left blank rather than guessed.
  */
 function normaliseEmployment(v: unknown): string {
   const s = clean(v);
   const k = s.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!k || k === 'select') return '';
-  if (/^\d+$/.test(k)) return `Code ${k} (not defined)`;
+  // Bare legacy codes 1/2/3 have no recorded meaning — leave blank rather than
+  // print a code that reads like an error in the export.
+  if (/^\d+$/.test(k)) return '';
   if (k.startsWith('self')) return 'Self-Employed';
   if (k.startsWith('student')) return 'Student';
   if (k.startsWith('unemploy')) return 'Unemployed';
@@ -86,10 +88,18 @@ export async function loadNsdcExtras(pool: Pool, students: any[]): Promise<Map<n
 
   const payloads = new Map<number, any>();
   try {
+    // The online form row is keyed by Inquiry_Id (its own Student_Id is almost
+    // never set), so reach it through the student's enquiry.
     const [rows] = await pool.query(
-      `SELECT * FROM online_admission_payload WHERE Student_Id IN (?) ORDER BY Updated_At ASC`, [ids]
+      `SELECT si.Student_Id AS __sid, p.*
+       FROM student_inquiry si
+       JOIN online_admission_payload p ON p.Inquiry_Id = si.Inquiry_Id
+       WHERE si.Student_Id IN (?)
+       UNION ALL
+       SELECT p.Student_Id AS __sid, p.* FROM online_admission_payload p WHERE p.Student_Id IN (?)
+       ORDER BY Updated_At ASC`, [ids.map(String), ids]
     ) as [any[], any];
-    for (const r of rows) payloads.set(Number(r.Student_Id), r); // newest wins
+    for (const r of rows) payloads.set(Number(r.__sid), r); // newest wins
   } catch { /* table absent in some environments */ }
 
   const work = new Map<number, any[]>();
