@@ -488,6 +488,9 @@ function AddInquiryForm() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Save failed');
+      if (data.counsellorLocked) {
+        alert('Your changes were saved. This lead already belongs to another counsellor, so the Assigned Counsellor was not changed. Please ask the sales manager to reassign it.');
+      }
       if (!editId && calendlyBookingId && data.Student_Id) {
         fetch('/api/calendly/webhook', {
           method: 'PATCH',

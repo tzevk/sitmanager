@@ -13,6 +13,8 @@ import {
 import { allocateNewInquiry, notifyManualAssignment } from '@/lib/services/lead-allocation.service';
 import { setAssignedCounsellor } from '@/lib/services/admission-closure.service';
 import { isDuplicateKeyError } from '@/lib/services/inquiry-dedupe.service';
+import { canSeeAllTasks } from '@/lib/services/my-tasks.service';
+import { getPool } from '@/lib/db';
 
 /** Assigned_Counsellor_Id from the form: number → assign, '' / null → clear, absent → leave as is. */
 function counsellorFromBody(body: Record<string, unknown>): number | null | undefined {
@@ -21,12 +23,28 @@ function counsellorFromBody(body: Record<string, unknown>): number | null | unde
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-async function applyCounsellor(inquiryId: number, body: Record<string, unknown>, by: number) {
+type CounsellorSession = { userId: number; role: number; firstName?: string | null; lastName?: string | null };
+
+/**
+ * A lead that already has an Assigned Counsellor is locked to them: only that
+ * counsellor or the sales manager / Super Admin (canSeeAllTasks) may change it.
+ * Other counsellors' saves go through, but the owner is left as is (ticket 109 —
+ * counsellors were re-pointing each other's leads to themselves from this form).
+ * Returns true when a requested owner change was refused.
+ */
+async function applyCounsellor(inquiryId: number, body: Record<string, unknown>, session: CounsellorSession): Promise<boolean> {
+  const by = session.userId;
   const counsellor = counsellorFromBody(body);
-  if (counsellor === undefined) return;
+  if (counsellor === undefined) return false;
+  const [cur] = await getPool().query('SELECT Assigned_User_Id FROM inquiry_assignments WHERE Inquiry_Id = ? LIMIT 1', [inquiryId]);
+  const owner = (cur as { Assigned_User_Id: number }[])[0]?.Assigned_User_Id;
+  if (owner != null && Number(owner) !== counsellor && Number(owner) !== by && !(await canSeeAllTasks(session))) {
+    return true;
+  }
   const changed = await setAssignedCounsellor(inquiryId, counsellor, by);
   if (changed && counsellor) await notifyManualAssignment([inquiryId], counsellor);
   if (changed) invalidateCache('dashboard-admission-closure');
+  return false;
 }
 
 export const runtime = 'nodejs';
@@ -61,7 +79,7 @@ export async function POST(req: NextRequest) {
     });
 
     // A counsellor picked on the form wins; auto-allocation then leaves the lead alone.
-    await applyCounsellor(insertId, body, auth.session.userId);
+    await applyCounsellor(insertId, body, auth.session);
     await allocateNewInquiry(insertId, auth.session.userId);
     invalidateCache('api:inquiry');
 
@@ -224,7 +242,7 @@ export async function PUT(req: NextRequest) {
     }
 
     await updateInquiry(Number(Student_Id), body, auth.session.userId);
-    await applyCounsellor(Number(Student_Id), body, auth.session.userId);
+    const counsellorLocked = await applyCounsellor(Number(Student_Id), body, auth.session);
 
     await logTableActivity(req, {
       tableName: 'Student_Inquiry',
@@ -235,7 +253,7 @@ export async function PUT(req: NextRequest) {
 
     invalidateCache('api:inquiry');
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, counsellorLocked });
   } catch (error: unknown) {
     perfStatus = 'error';
     const message = error instanceof Error ? error.message : 'Unknown error';
