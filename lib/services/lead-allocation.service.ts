@@ -588,7 +588,7 @@ export async function getUnreadLeadAlerts(userId: number): Promise<LeadAlert[]> 
   const [rows] = await getPool().query(
     `SELECT id, kind, title, body, link, source_id, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at
        FROM staff_notifications
-      WHERE user_id = ? AND channel = 'in_app' AND kind IN ('lead_assigned', 'lead_unassigned', 'lead_uncontacted')
+      WHERE user_id = ? AND channel = 'in_app' AND kind IN ('lead_assigned', 'lead_unassigned', 'lead_uncontacted', 'lead_switched')
         AND read_at IS NULL AND created_at >= NOW() - INTERVAL 3 DAY
       ORDER BY id DESC
       LIMIT 30`,
@@ -610,7 +610,7 @@ export async function markLeadAlertsRead(userId: number, ids: number[] | 'all'):
   if (ids === 'all') {
     await pool.query(
       `UPDATE staff_notifications SET read_at = NOW()
-        WHERE user_id = ? AND read_at IS NULL AND kind IN ('lead_assigned', 'lead_unassigned', 'lead_uncontacted')`,
+        WHERE user_id = ? AND read_at IS NULL AND kind IN ('lead_assigned', 'lead_unassigned', 'lead_uncontacted', 'lead_switched')`,
       [userId]
     );
     return;
@@ -634,4 +634,68 @@ export async function timedQuery(sql: string, params: unknown[], seconds = 20): 
     const [rows] = await pool.query(sql, params);
     return rows as any[];
   }
+}
+
+/**
+ * "Switch counsellor" from inside an inquiry. Any counsellor may move a lead (to themselves or
+ * someone else), but must give a reason. The switch is logged in inquiry_assignment_log
+ * (rule 'switch'), the new owner gets a lead_assigned alert, and the previous owner plus the
+ * managers get a lead_switched alert, so a lead can't change hands silently (ticket 109).
+ */
+export async function switchCounsellor(
+  inquiryId: number,
+  toUserId: number,
+  reason: string,
+  byUserId: number,
+): Promise<{ changed: boolean; fromUserId: number | null }> {
+  await ensureAllocationTables();
+  const pool = getPool();
+  const [[cur]] = (await pool.query(
+    `SELECT ia.Assigned_User_Id, si.Student_Name, si.Inquiry_From, c.Course_Name
+       FROM student_inquiry si
+       LEFT JOIN inquiry_assignments ia ON ia.Inquiry_Id = si.Inquiry_Id
+       LEFT JOIN course_mst c ON c.Course_Id = si.Course_Id
+      WHERE si.Inquiry_Id = ? LIMIT 1`,
+    [inquiryId]
+  )) as any;
+  if (!cur) throw Object.assign(new Error('Inquiry not found'), { status: 404 });
+  const fromUserId = cur.Assigned_User_Id != null ? Number(cur.Assigned_User_Id) : null;
+  if (fromUserId === toUserId) return { changed: false, fromUserId };
+
+  await pool.query(
+    `INSERT INTO inquiry_assignments (Inquiry_Id, Assigned_User_Id, Assigned_By) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE Assigned_User_Id = VALUES(Assigned_User_Id), Assigned_By = VALUES(Assigned_By), Assigned_At = CURRENT_TIMESTAMP`,
+    [inquiryId, toUserId, byUserId]
+  );
+  const detail = `from ${fromUserId ?? 'none'} by ${byUserId}: ${reason}`.slice(0, 255);
+  await pool.query(
+    `INSERT INTO inquiry_assignment_log (Inquiry_Id, Assigned_User_Id, rule, detail) VALUES (?, ?, 'switch', ?)`,
+    [inquiryId, toUserId, detail]
+  );
+
+  const [users] = await pool.query(
+    `SELECT id, TRIM(CONCAT(COALESCE(firstname,''),' ',COALESCE(lastname,''))) AS name FROM awt_adminuser WHERE id IN (?)`,
+    [[toUserId, byUserId, fromUserId ?? 0]]
+  );
+  const nameOf = (id: number | null) => (users as any[]).find((u) => Number(u.id) === id)?.name || (id ? `User #${id}` : null);
+  const link = `/dashboard/inquiry/add?editId=${inquiryId}`;
+  const stamp = Date.now();
+  const body = {
+    name: cur.Student_Name, course: cur.Course_Name, source: cur.Inquiry_From,
+    from: nameOf(fromUserId), to: nameOf(toUserId), by: nameOf(byUserId), reason,
+  };
+
+  if (toUserId !== byUserId) {
+    await notify([toUserId], {
+      kind: 'lead_assigned', title: 'Lead switched to you', body: { ...body, rule: 'switch' },
+      link, inquiryId, dedupe: `lead_switch_to:${inquiryId}:${stamp}`,
+    });
+  }
+  const watchers = [...(fromUserId ? [fromUserId] : []), ...(await getLeadManagerIds())]
+    .filter((id) => id !== byUserId && id !== toUserId);
+  await notify(watchers, {
+    kind: 'lead_switched', title: `Lead moved to ${body.to}`, body,
+    link, inquiryId, dedupe: `lead_switched:${inquiryId}:${stamp}`,
+  });
+  return { changed: true, fromUserId };
 }

@@ -233,6 +233,12 @@ function AddInquiryForm() {
   const [mBusy, setMBusy] = useState(false);
   const [mError, setMError] = useState('');
   const [staff, setStaff] = useState<{ id: number; name: string }[]>([]);
+  const [savedCounsellor, setSavedCounsellor] = useState('');
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchTo, setSwitchTo] = useState('');
+  const [switchReason, setSwitchReason] = useState('');
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState('');
   const [discLoading, setDiscLoading] = useState(false);
   const [editingDiscId, setEditingDiscId] = useState<number | null>(null);
   const [editingDiscText, setEditingDiscText] = useState('');
@@ -344,6 +350,7 @@ function AddInquiryForm() {
       setInquiryType(d.Inquiry_Type || '');
       setPreferredLocation(d.Preferred_Location || '');
       setAssignedCounsellor(d.Assigned_Counsellor_Id ? String(d.Assigned_Counsellor_Id) : '');
+      setSavedCounsellor(d.Assigned_Counsellor_Id ? String(d.Assigned_Counsellor_Id) : '');
       setCourseId(d.Course_Id ? String(d.Course_Id) : '');
       setCategory(d.Batch_Category_id || '');
       setBatchCode(d.Batch_Code || '');
@@ -489,7 +496,8 @@ function AddInquiryForm() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Save failed');
       if (data.counsellorLocked) {
-        alert('Your changes were saved. This lead already belongs to another counsellor, so the Assigned Counsellor was not changed. Please ask the sales manager to reassign it.');
+        alert('Your changes were saved. This lead already belongs to another counsellor, so the Assigned Counsellor was not changed. Use the "Switch" button next to Assigned Counsellor to move it, with a reason.');
+        setAssignedCounsellor(savedCounsellor);
       }
       if (!editId && calendlyBookingId && data.Student_Id) {
         fetch('/api/calendly/webhook', {
@@ -994,6 +1002,15 @@ function AddInquiryForm() {
                   <option value={assignedCounsellor}>User #{assignedCounsellor}</option>
                 )}
               </select>
+              {editId && (
+                <button
+                  type="button"
+                  onClick={() => { setSwitchTo(''); setSwitchReason(''); setSwitchError(''); setSwitchOpen(true); }}
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2E3093] hover:underline"
+                >
+                  <i className="fa-solid fa-right-left text-[10px]" /> Switch counsellor
+                </button>
+              )}
             </div>
 
             {/* Training */}
@@ -1397,6 +1414,72 @@ function AddInquiryForm() {
       )}
 
       {apptDetailId && <AppointmentDetailModal id={apptDetailId} onClose={() => setApptDetailId(null)} />}
+
+      {/* Switch counsellor */}
+      {switchOpen && editId && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !switchBusy && setSwitchOpen(false)}>
+          <div className="w-full max-w-md rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="px-5 py-3 bg-gradient-to-r from-[#2E3093] to-[#2A6BB5]">
+              <h3 className="text-sm font-bold text-white">Switch counsellor</h3>
+              <p className="text-[10px] text-white/70">The previous counsellor and the sales manager are notified</p>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="rounded-lg bg-slate-50 border border-slate-100 p-2.5 text-[11px] text-slate-600">
+                <span className="font-semibold text-slate-500">Currently with:</span>{' '}
+                {savedCounsellor ? (staff.find(u => String(u.id) === savedCounsellor)?.name || `User #${savedCounsellor}`) : 'Nobody'}
+              </div>
+              <div>
+                <label className={lbl}>Switch to <span className="text-red-400">*</span></label>
+                <select value={switchTo} onChange={e => setSwitchTo(e.target.value)} className={ctrl}>
+                  <option value="">— Select —</option>
+                  {staff.filter(u => String(u.id) !== savedCounsellor).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={lbl}>Reason <span className="text-red-400">*</span></label>
+                <textarea
+                  value={switchReason}
+                  onChange={e => setSwitchReason(e.target.value)}
+                  rows={3}
+                  maxLength={200}
+                  placeholder="e.g. Counsellor on leave; candidate called and spoke to me"
+                  className={ctrl}
+                />
+              </div>
+              {switchError && <p className="text-xs text-red-600">{switchError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={switchBusy} onClick={() => setSwitchOpen(false)} className="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 border border-slate-200">Cancel</button>
+                <button
+                  type="button"
+                  disabled={switchBusy || !switchTo || switchReason.trim().length < 5}
+                  onClick={async () => {
+                    setSwitchBusy(true); setSwitchError('');
+                    try {
+                      const res = await fetch(`/api/inquiry/${editId}/switch-counsellor`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ toUserId: Number(switchTo), reason: switchReason.trim() }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok) throw new Error(data.error || 'Could not switch counsellor');
+                      setAssignedCounsellor(switchTo);
+                      setSavedCounsellor(switchTo);
+                      setSwitchOpen(false);
+                    } catch (e) {
+                      setSwitchError(e instanceof Error ? e.message : 'Could not switch counsellor');
+                    } finally {
+                      setSwitchBusy(false);
+                    }
+                  }}
+                  className="bg-[#2E3093] text-white px-4 py-1.5 rounded-lg text-xs font-bold disabled:opacity-50"
+                >
+                  {switchBusy ? 'Switching…' : 'Switch'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Missing compulsory fields */}
       {missingFields.length > 0 && (

@@ -24,11 +24,13 @@ const KIND_STYLE: Record<string, string> = {
   lead_assigned: 'bg-emerald-100 text-emerald-700',
   lead_uncontacted: 'bg-orange-100 text-orange-700',
   lead_unassigned: 'bg-rose-100 text-rose-700',
+  lead_switched: 'bg-sky-100 text-sky-700',
 };
 const KIND_LABEL: Record<string, string> = {
   lead_assigned: 'New',
   lead_uncontacted: 'Not called',
   lead_unassigned: 'Unassigned',
+  lead_switched: 'Switched',
 };
 
 /**
@@ -104,6 +106,9 @@ export default function LeadAlertToast() {
                   {a.kind === 'lead_uncontacted' && a.minutes != null && ` · waiting ${a.minutes} min`}
                   {a.kind === 'lead_assigned' && a.minutes != null && ` · call within ${a.minutes} min`}
                 </p>
+                {a.kind === 'lead_switched' && (
+                  <p className="truncate text-[11px] text-sky-700">{a.title}{a.reason ? ` — ${a.reason}` : ''}</p>
+                )}
               </button>
             </li>
           ))}
