@@ -753,7 +753,14 @@ export async function PUT(
     // tabs like a student-submitted one, instead of staying invisible in every tab
     // (those tabs key off submittedAt, which previously only submitOnlineAdmission()
     // ever set — an admin editing/granting a record here never went through that).
-    if (!String(existingPayload?.submittedAt || '').trim() && !String(cleanBody?.submittedAt || '').trim()) {
+    //
+    // Exception: a plain "Update" on a form the STUDENT is still filling in (it has
+    // public-form autosave progress) must not stamp submittedAt — that locks the
+    // student's link (autosave stops silently) while their form is only half done.
+    // Grant/reject still stamp it.
+    const isStudentDraftInProgress =
+      Boolean(existingPayload?.__draftProgress) && !isStatusOnlyAction;
+    if (!isStudentDraftInProgress && !String(existingPayload?.submittedAt || '').trim() && !String(cleanBody?.submittedAt || '').trim()) {
       cleanBody.submittedAt = new Date().toISOString();
     }
 
